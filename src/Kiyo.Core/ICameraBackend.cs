@@ -11,7 +11,10 @@ public interface ICameraBackend : IDisposable
     /// <summary>Identifies the connected camera (on Windows, its device path), matching <see cref="UsbCamera.Id"/>.</summary>
     string Id { get; }
 
-    /// <summary>Firmware version the camera reports over USB (e.g. "8.21"), or null.</summary>
+    /// <summary>
+    /// Firmware version from the USB descriptor (e.g. "8.21"), or null. Razer numbers firmware differently; see
+    /// <see cref="CameraBackendExtensions.RazerFirmware"/>.
+    /// </summary>
     string? FirmwareVersion { get; }
 
     /// <summary>Range and default of a control. For toggles and choices only <see cref="ControlRange.Default"/> matters.</summary>
@@ -81,6 +84,14 @@ public static class CameraBackendExtensions
 
     /// <summary>Sends a Razer command and returns the camera's reply.</summary>
     public static byte[] Send(this ICameraBackend cam, byte[] command) => cam.RazerExchange(command);
+
+    /// <summary>Firmware version as Razer's updater shows it (e.g. "1.0.6.1"), or null if the camera doesn't tell.</summary>
+    public static string? RazerFirmware(this ICameraBackend cam)
+    {
+        if (!cam.Device.RazerCommands) return null;
+        try { return RazerCommand.FirmwareVersion(cam.RazerExchange(RazerCommand.ReadFirmware())); }
+        catch (CameraException) { return null; }
+    }
 
     /// <summary>
     /// Stores the camera's current settings in its memory, like Synapse's Save: the camera loads them

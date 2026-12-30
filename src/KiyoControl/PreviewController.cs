@@ -1,10 +1,8 @@
-using System.Runtime.InteropServices.WindowsRuntime;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Kiyo.Core;
-using Windows.Graphics.Imaging;
 using Windows.Media.Capture;
 using Windows.Media.Capture.Frames;
 using Windows.Media.MediaProperties;
@@ -14,13 +12,17 @@ namespace KiyoControl;
 /// <summary>
 /// Live preview of the Kiyo so changes can be judged before saving. Uses Windows.Media.Capture with a
 /// frame reader, so the camera stays shared through the Windows camera service.
+///
+/// Camera work runs on background threads, one operation at a time, and never waits for the UI thread. That lets
+/// <see cref="WhileStopped"/> block the UI thread until the video has stopped. The public state is only
+/// changed on the UI thread.
 /// </summary>
 public sealed class PreviewController(Image target, AppSettings settings)
 {
     public List<VideoMode> Modes { get; private set; } = [];
     public VideoMode? Mode { get; private set; }
     public string Status { get; private set; } = "";
-    public bool Running => _reader is not null;
+    public bool Running { get; private set; }
     /// <summary>True when another app holds the camera, so this preview can't choose the format.</summary>
     public bool Shared { get; private set; }
 
@@ -30,44 +32,36 @@ public sealed class PreviewController(Image target, AppSettings settings)
     /// <summary>Raised on the UI thread when modes, status or running state change.</summary>
     public event Action? StateChanged;
 
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
+
+    // Used by one operation at a time, under the gate.
     private readonly SemaphoreSlim _gate = new(1, 1);
     private MediaCapture? _capture;
-    private MediaFrameReader? _reader;
-    private MediaFrameSource? _source;
+    private volatile MediaFrameReader? _reader;
+
+    // Drawing
     private WriteableBitmap? _bitmap;
     private byte[] _buffer = [];
     private int _width, _height;
     private int _pending;
 
-    public async Task StartAsync()
-    {
-        await _gate.WaitAsync();
-        try { await StartLockedAsync(VideoMode.Parse(settings.PreviewMode)); }
-        finally { _gate.Release(); }
-    }
+    private Task? _photo;
+    private CancellationTokenSource? _photoCancel;
 
-    public async Task StopAsync()
+    public Task StartAsync() => LockedAsync(StartLockedAsync);
+
+    public Task StopAsync() => LockedAsync(async () =>
     {
-        await _gate.WaitAsync();
-        try
-        {
-            await StopLockedAsync();
-            SetStatus("");
-        }
-        finally { _gate.Release(); }
-    }
+        await StopLockedAsync();
+        SetStatus("");
+    });
 
     /// <summary>Re-opens the camera, e.g. after a replug changed the formats it offers.</summary>
-    public async Task RestartAsync()
+    public Task RestartAsync() => LockedAsync(async () =>
     {
-        await _gate.WaitAsync();
-        try
-        {
-            await StopLockedAsync();
-            await StartLockedAsync(VideoMode.Parse(settings.PreviewMode));
-        }
-        finally { _gate.Release(); }
-    }
+        await StopLockedAsync();
+        await StartLockedAsync();
+    });
 
     public async Task SelectAsync(VideoMode mode)
     {
@@ -76,68 +70,115 @@ public sealed class PreviewController(Image target, AppSettings settings)
         await RestartAsync();
     }
 
-    private async Task StartLockedAsync(VideoMode? wanted)
+    /// <summary>
+    /// Stops the video, runs <paramref name="body"/> and starts the video again, for settings the camera only accepts
+    /// while it is not streaming. Returns once <paramref name="body"/> has run, so a SAVE right after includes the new
+    /// setting; returns false, without running it, when the video does not stop in time. Call on the UI thread.
+    /// </summary>
+    public bool WhileStopped(Action body)
+    {
+        if (_photo is { IsCompleted: false } photo)
+        {
+            _photoCancel?.Cancel();
+            try { if (!photo.Wait(StopTimeout)) return false; } catch (AggregateException) { }
+        }
+        if (!_gate.Wait(StopTimeout)) return false;
+        var wasRunning = _reader is not null;
+        var stop = wasRunning ? Task.Run(StopLockedAsync) : Task.CompletedTask;
+        if (!stop.Wait(StopTimeout))
+        {
+            // Still stopping: leave the camera to it, and show the picture again after.
+            stop.ContinueWith(_ => { _gate.Release(); return StartAsync(); }, TaskScheduler.Default);
+            return false;
+        }
+        try { body(); }
+        finally
+        {
+            _gate.Release();
+            if (wasRunning) _ = StartAsync();
+        }
+        return true;
+    }
+
+    /// <summary>A photo with measurements, also when the preview is off. One at a time. Call on the UI thread.</summary>
+    public async Task<Photo> TakePhotoAsync()
+    {
+        if (_photo is { IsCompleted: false }) throw new PhotoException("Another photo is being taken.");
+        using var cancel = new CancellationTokenSource();
+        var id = CameraId;
+        var photo = Task.Run(() => KiyoCapture.TakePhotoAsync(id, cancel.Token));
+        (_photo, _photoCancel) = (photo, cancel);
+        try { return await photo; }
+        finally { _photoCancel = null; }
+    }
+
+    private Task LockedAsync(Func<Task> work) => Task.Run(async () =>
+    {
+        await _gate.WaitAsync();
+        try { await work(); }
+        finally { _gate.Release(); }
+    });
+
+    /// <summary>Changes the public state on the UI thread, in order, without waiting for it.</summary>
+    private void Publish(Action change) => target.Dispatcher.BeginInvoke(() =>
+    {
+        change();
+        StateChanged?.Invoke();
+    });
+
+    private async Task StartLockedAsync()
     {
         if (_reader is not null) return;
         SetStatus("Starting preview…");
         try
         {
-            var groups = await MediaFrameSourceGroup.FindAllAsync();
-            static IEnumerable<string> Ids(MediaFrameSourceGroup g) => g.SourceInfos.Select(i => i.DeviceInformation?.Id ?? "");
-            // The camera the settings control; otherwise the first supported Kiyo.
-            var group = groups.FirstOrDefault(g => Ids(g).Any(id => CameraDiscovery.SameDevice(id, CameraId)))
-                        ?? groups.FirstOrDefault(g => Ids(g).Any(id =>
-                            KiyoDevice.All.Any(d => id.Contains(d.UsbIdFragment, StringComparison.OrdinalIgnoreCase))));
-            if (group is null)
+            if (await KiyoCapture.FindAsync(CameraId) is not { } group)
             {
                 SetStatus("Camera not found");
                 return;
             }
 
             // Exclusive control lets the preview pick its format; when another app has it, share read-only.
-            _capture = await OpenAsync(group, MediaCaptureSharingMode.ExclusiveControl);
-            Shared = _capture is null;
-            _capture ??= await OpenAsync(group, MediaCaptureSharingMode.SharedReadOnly);
+            _capture = await KiyoCapture.OpenAsync(group, MediaCaptureSharingMode.ExclusiveControl);
+            var shared = _capture is null;
+            _capture ??= await KiyoCapture.OpenAsync(group, MediaCaptureSharingMode.SharedReadOnly);
             if (_capture is null)
             {
                 SetStatus("The camera is in use by another app that does not share it.");
                 return;
             }
 
-            _source = _capture.FrameSources.Values
-                .Where(s => s.Info.SourceKind == MediaFrameSourceKind.Color)
-                .OrderBy(s => s.Info.MediaStreamType == MediaStreamType.VideoPreview ? 0 : 1)
-                .FirstOrDefault();
-            if (_source is null)
+            if (KiyoCapture.ColorSource(_capture) is not { } source)
             {
-                SetStatus("The camera offers no color stream.");
                 await StopLockedAsync();
+                SetStatus("The camera offers no color stream.");
                 return;
             }
 
-            var formats = _source.SupportedFormats
+            var formats = source.SupportedFormats
                 .Where(f => f.VideoFormat is not null && f.FrameRate.Denominator > 0)
                 .ToList();
-            Modes = VideoMode.Options(formats.Select(f => ((int)f.VideoFormat.Width, (int)f.VideoFormat.Height,
+            var modes = VideoMode.Options(formats.Select(f => ((int)f.VideoFormat.Width, (int)f.VideoFormat.Height,
                 (double)f.FrameRate.Numerator / f.FrameRate.Denominator)));
 
-            if (!Shared && VideoMode.Preferred(Modes, wanted) is VideoMode mode)
+            if (!shared && VideoMode.Preferred(modes, VideoMode.Parse(settings.PreviewMode)) is VideoMode wanted)
             {
                 var format = formats
-                    .Where(f => Matches(f, mode))
+                    .Where(f => Matches(f, wanted))
                     .OrderBy(f => SubtypeRank(f.Subtype))
                     .FirstOrDefault();
-                if (format is not null) await _source.SetFormatAsync(format);
+                if (format is not null) await source.SetFormatAsync(format);
             }
-            var current = _source.CurrentFormat;
-            Mode = current?.VideoFormat is { } vf && current.FrameRate.Denominator > 0
+            var current = source.CurrentFormat;
+            VideoMode? mode = current?.VideoFormat is { } vf && current.FrameRate.Denominator > 0
                 ? new VideoMode((int)vf.Width, (int)vf.Height, (int)Math.Round((double)current.FrameRate.Numerator / current.FrameRate.Denominator))
                 : null;
 
-            _reader = await _capture.CreateFrameReaderAsync(_source, MediaEncodingSubtypes.Bgra8);
-            _reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
-            _reader.FrameArrived += OnFrameArrived;
-            var started = await _reader.StartAsync();
+            var reader = await _capture.CreateFrameReaderAsync(source, MediaEncodingSubtypes.Bgra8);
+            reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
+            reader.FrameArrived += OnFrameArrived;
+            _reader = reader;
+            var started = await reader.StartAsync();
             if (started != MediaFrameReaderStartStatus.Success)
             {
                 await StopLockedAsync();
@@ -145,43 +186,20 @@ public sealed class PreviewController(Image target, AppSettings settings)
                     ? "The camera is in use by another app." : $"Preview could not start ({started}).");
                 return;
             }
-            SetStatus("");
+            Publish(() =>
+            {
+                (Modes, Mode, Shared, Running, Status) = (modes, mode, shared, true, "");
+            });
         }
         catch (UnauthorizedAccessException)
         {
             await StopLockedAsync();
-            SetStatus("Camera access is off. Turn on Settings › Privacy & security › Camera › Let desktop apps access your camera.");
+            SetStatus(KiyoCapture.AccessOff);
         }
         catch (Exception e)
         {
             await StopLockedAsync();
             SetStatus($"Preview failed: {e.Message}");
-        }
-    }
-
-    private static async Task<MediaCapture?> OpenAsync(MediaFrameSourceGroup group, MediaCaptureSharingMode mode)
-    {
-        var capture = new MediaCapture();
-        try
-        {
-            await capture.InitializeAsync(new MediaCaptureInitializationSettings
-            {
-                SourceGroup = group,
-                SharingMode = mode,
-                MemoryPreference = MediaCaptureMemoryPreference.Cpu,
-                StreamingCaptureMode = StreamingCaptureMode.Video,
-            });
-            return capture;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            capture.Dispose();
-            throw;
-        }
-        catch (Exception)
-        {
-            capture.Dispose();
-            return null;
         }
     }
 
@@ -208,14 +226,16 @@ public sealed class PreviewController(Image target, AppSettings settings)
             try { await reader.StopAsync(); } catch (Exception) { }
             reader.Dispose();
         }
-        _source = null;
         _capture?.Dispose();
         _capture = null;
-        Mode = null;
-        // Free the last frame (a 4K frame is 33 MB) while the preview is off or the app sits in the tray.
-        _bitmap = null;
-        target.Source = null;
-        StateChanged?.Invoke();
+        Publish(() =>
+        {
+            Mode = null;
+            Running = false;
+            // Free the last frame (a 4K frame is 33 MB) while the preview is off or the app sits in the tray.
+            _bitmap = null;
+            target.Source = null;
+        });
     }
 
     private void OnFrameArrived(MediaFrameReader sender, MediaFrameArrivedEventArgs args)
@@ -225,16 +245,7 @@ public sealed class PreviewController(Image target, AppSettings settings)
         var handed = false;
         try
         {
-            using var frame = sender.TryAcquireLatestFrame();
-            var input = frame?.VideoMediaFrame?.SoftwareBitmap;
-            if (input is null) return;
-            using var bgra = input.BitmapPixelFormat == BitmapPixelFormat.Bgra8
-                ? null : SoftwareBitmap.Convert(input, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
-            var bmp = bgra ?? input;
-            int w = bmp.PixelWidth, h = bmp.PixelHeight;
-            if (_buffer.Length != w * h * 4) _buffer = new byte[w * h * 4];
-            bmp.CopyToBuffer(_buffer.AsBuffer());
-            input.Dispose();
+            if (!KiyoCapture.TryRead(sender, ref _buffer, out var w, out var h)) return;
             handed = true;
             target.Dispatcher.BeginInvoke(() =>
             {
@@ -264,10 +275,9 @@ public sealed class PreviewController(Image target, AppSettings settings)
         _bitmap.WritePixels(new Int32Rect(0, 0, w, h), _buffer, w * 4, 0);
     }
 
-    private void SetStatus(string status)
+    private void SetStatus(string status) => Publish(() =>
     {
         Status = status;
-        if (status.Length > 0 && _reader is null) target.Source = null;
-        StateChanged?.Invoke();
-    }
+        if (status.Length > 0 && !Running) target.Source = null;
+    });
 }

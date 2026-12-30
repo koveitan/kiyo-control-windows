@@ -12,14 +12,16 @@ public sealed class TrayIcon : IDisposable
     private readonly WinForms.NotifyIcon _icon;
     private readonly AppModel _model;
     private readonly Updater _updater;
+    private readonly AssistantControl _assistant;
     private readonly Action _open;
     private readonly Action _quit;
     private readonly Action _restartToUpdate;
 
-    public TrayIcon(AppModel model, Updater updater, Action open, Action quit, Action restartToUpdate)
+    public TrayIcon(AppModel model, Updater updater, AssistantControl assistant, Action open, Action quit, Action restartToUpdate)
     {
         _model = model;
         _updater = updater;
+        _assistant = assistant;
         _open = open;
         _quit = quit;
         _restartToUpdate = restartToUpdate;
@@ -83,6 +85,14 @@ public sealed class TrayIcon : IDisposable
         }
         menu.Items.Add(presets);
         menu.Items.Add(new WinForms.ToolStripSeparator());
+
+        var allow = new WinForms.ToolStripMenuItem("Allow AI Assistants to Control the Camera") { Checked = _assistant.Allowed, CheckOnClick = true };
+        allow.Click += (_, _) =>
+        {
+            _assistant.Allowed = allow.Checked;
+            if (_assistant.Problem is string problem) ShowHint("AI assistants", problem);
+        };
+        menu.Items.Add(allow);
 
         var login = new WinForms.ToolStripMenuItem("Launch at Login") { Checked = LaunchAtLogin.Enabled, CheckOnClick = true };
         login.Click += (_, _) =>

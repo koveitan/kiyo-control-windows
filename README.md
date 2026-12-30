@@ -5,7 +5,7 @@
 <h1 align="center">Kiyo Control for Windows</h1>
 
 <p align="center">
-  Camera settings for the <b>Razer Kiyo Pro Ultra</b> on Windows, without Razer Synapse.
+  Camera settings for the <b>Razer Kiyo Pro Ultra</b> and six other Razer Kiyo webcams on Windows, without Razer Synapse.
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
 </p>
 
 The Windows version of [Kiyo Control](https://github.com/f0ns/kiyo-control) for macOS. It has its own version
-numbers; the current release is based on **Kiyo Control 0.6.0 for macOS**, and each entry in the
+numbers; the current release is based on **Kiyo Control 0.9.0 for macOS**, and each entry in the
 [changelog](CHANGELOG.md) says which macOS version it matches.
 
 > **Unofficial.** Kiyo Control for Windows is an independent, community-made project. It is not affiliated with,
@@ -25,24 +25,31 @@ numbers; the current release is based on **Kiyo Control 0.6.0 for macOS**, and e
 - Live preview while you adjust. Nothing is kept until you press **SAVE** (Ctrl+S); **Revert** undoes your changes.
 - **Camera:** zoom, pan and tilt, five zoom presets, Wide / Medium / Narrow field of view, auto or manual focus with
   face focus, tracking and lighting modes, auto exposure with metering and compensation, or manual ISO and shutter speed.
-- **Processing:** 2D and 3D noise reduction, HDR, lens distortion compensation.
+- **Processing:** 2D and 3D noise reduction, HDR for a dark or a bright room, backlight compensation, lens distortion
+  compensation, MJPEG quality.
 - **Image:** brightness, contrast, saturation, sharpness, white balance, mirror, anti-flicker.
 - **SAVE** also stores the Razer settings in the camera's own memory, so they stick without the app, also on other computers.
 - Profiles, applied again whenever the camera is plugged in and after your PC wakes from sleep.
 - Automatic backups of the camera's settings, so **Reset All Settings** and **Restore Backup** are always safe.
 - Runs in the system tray, optionally at login: switch profiles and zoom presets without opening the window.
-- Works while Zoom, Teams, OBS and other apps are using the camera.
+- Works while Zoom, Teams, OBS and other apps are using the camera (HDR, lens distortion and MJPEG quality are the
+  exceptions, see [below](#hdr-lens-distortion-and-mjpeg-quality)).
+- Talk to it with your AI assistant: *“Give me the best settings for recording a video”*. See
+  [AI assistants](#ai-assistants).
 
 ### Supported cameras
 
 | Camera | Support |
 |---|---|
-| Razer Kiyo Pro Ultra | All settings above. Tested with firmware 8.21. |
+| Razer Kiyo Pro Ultra | All settings above. Tested with firmware 1.0.6.1. |
 | Razer Kiyo Pro | Standard settings only (zoom, focus, exposure, image, anti-flicker). Not yet tested on Windows. |
 | Razer Kiyo V2 Pro | Standard settings only. Not yet tested on Windows. |
+| Razer Kiyo V2 | Standard settings only. Not yet tested on Windows. |
 | Razer Kiyo V2 X | Standard settings only. Not yet tested on Windows. |
+| Razer Kiyo | Standard settings only; the ring light can't be controlled. Not yet tested on Windows. |
+| Razer Kiyo X | Standard settings only. Not yet tested on Windows. |
 
-The Razer-only settings (ISO, shutter, metering, noise reduction, mirror, lens correction…) are hidden on the
+The Razer-only settings (ISO, shutter, metering, noise reduction, HDR, mirror, lens correction…) are hidden on the
 models other than the Pro Ultra, and the app never sends Razer commands to them.
 
 If no camera connects, the settings panel lists the USB cameras plugged in and why each can or can't be used.
@@ -50,11 +57,17 @@ A Razer camera that isn't supported yet gets a **Help add it…** link that open
 several Kiyos plugged in, pick one in the **⋯** menu or the tray menu; the preview follows.
 
 Firmware updates are not supported. Use Razer's
-[Kiyo Pro Ultra firmware updater](https://mysupport.razer.com/app/answers/detail/a_id/9777).
+[Kiyo Pro Ultra firmware updater](https://mysupport.razer.com/app/answers/detail/a_id/9777). The version in the **⋯**
+menu (e.g. `1.0.6.1`) uses the same numbering.
+
+### HDR, lens distortion and MJPEG quality
+
+The camera only picks these up when its video starts, so changing one briefly restarts the preview. It ignores them
+while another app is using the camera: close other camera apps first. With HDR on, 1080p at 60 fps drops to 30 fps.
 
 ## Install
 
-You need Windows 10 or 11 (64-bit) and a Razer Kiyo Pro Ultra or Kiyo V2 Pro.
+You need Windows 10 or 11 (64-bit) and one of the [supported cameras](#supported-cameras).
 
 1. Go to the [latest release](https://github.com/koveitan/kiyo-control-windows/releases/latest) and download
    **KiyoControl-win-Setup.exe**.
@@ -96,6 +109,21 @@ Profiles and backups are in `%APPDATA%\KiyoControl`. The last 20 backups are kep
 Open **Settings › Apps › Installed apps**, find **Kiyo Control** and choose **Uninstall**. This also turns off
 Launch at Login. Your profiles stay in `%APPDATA%\KiyoControl`; delete that folder to remove them too.
 
+## AI assistants
+
+Kiyo Control has a local [MCP](https://modelcontextprotocol.io) server, so you can ask Claude, Cursor or another
+assistant that can run local MCP servers things like *“Give me the best settings for recording a video”* or
+*“I look too dark, fix it”*. It reads the settings, takes a photo, changes what's needed and checks the result. You
+see the changes live in the app; they are only kept when you agree to save them.
+
+1. In the app, click **⋯** › **Connect AI Assistant…** and turn on **Allow AI assistants to control the camera**.
+2. Copy the command for Claude Code, or the configuration for Claude Desktop and other apps, and paste it where the
+   window says.
+
+**Privacy.** This is off by default, and it only works for your Windows account on this PC, not over the network.
+While it's on, any program you run can take photos through Kiyo Control, and photos an assistant takes are sent to the
+company behind it. Turn it off in the same window or in the tray menu.
+
 ## Command line
 
 `kiyoctl` changes settings without the app, for scripts or a Stream Deck button. It comes with the app:
@@ -106,7 +134,7 @@ $kiyoctl = "$env:LOCALAPPDATA\KiyoControl\current\kiyoctl.exe"
 & $kiyoctl info              # camera model and firmware version
 & $kiyoctl list              # every setting with its value and range
 & $kiyoctl set zoom 200      # 2.0x zoom
-& $kiyoctl razer mirror on   # also: nr3d, nr2d, metering, ev, iso, shutter, focus, tracking, lens
+& $kiyoctl razer mirror on   # also: hdr, mjpeg, nr3d, nr2d, metering, ev, iso, shutter, focus, tracking, lens
 & $kiyoctl backup
 & $kiyoctl restore <backup.json>
 ```

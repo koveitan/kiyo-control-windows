@@ -20,7 +20,21 @@ public sealed class CameraController
     public string? LastError { get; set; }
     public KiyoDevice Device => _camera?.Device ?? _lastDevice;
     public bool SupportsRazer => Device.RazerCommands;
-    public string? FirmwareVersion => _camera?.FirmwareVersion;
+    /// <summary>
+    /// Razer's own version number once <see cref="ReadFirmware"/> got it from the connected camera, else the
+    /// (differently numbered) one from the USB descriptor.
+    /// </summary>
+    public string? FirmwareVersion => _razerFirmware ?? _camera?.FirmwareVersion;
+    private string? _razerFirmware;
+
+    /// <summary>
+    /// Runs its argument, before returning, while the app's own video stream is stopped. Returns false, without
+    /// running it, when the video could not be stopped. Set by the preview.
+    /// </summary>
+    public Func<Action, bool> WithStreamStopped { get; set; } = body => { body(); return true; };
+    /// <summary>Stream settings the camera already has, so the preview is only interrupted for real changes.</summary>
+    private readonly Dictionary<RazerCommand.StreamSetting, List<byte[]>> _sentStream = [];
+
     /// <summary>The connected camera's id (device path), null when disconnected.</summary>
     public string? CameraId => _camera?.Id;
     public IReadOnlyList<CameraControl> Controls => _controls;
@@ -82,7 +96,14 @@ public sealed class CameraController
     }
 
     /// <summary>Writes the current values again, e.g. after the PC wakes and the camera lost them.</summary>
-    public void Reapply() => Apply(Values, Razer);
+    public void Reapply()
+    {
+        _sentStream.Clear();
+        Apply(Values, Razer);
+    }
+
+    /// <summary>Asks the camera for its firmware version. Separate from connecting, which sends nothing by itself.</summary>
+    public void ReadFirmware() => _razerFirmware = _camera?.RazerFirmware();
 
     /// <summary>Releases the camera (e.g. on exit).</summary>
     public void Disconnect()
@@ -117,6 +138,8 @@ public sealed class CameraController
         _controls = controls.Where(c => r.ContainsKey(c.Id)).ToList();
         _camera = cam;
         _lastDevice = cam.Device;
+        _razerFirmware = null;
+        _sentStream.Clear();
         Ranges = r;
         Connected = true;
         var current = cam.Snapshot(_controls);
@@ -164,9 +187,12 @@ public sealed class CameraController
     {
         var next = Razer with { };
         change(next);
+        next = next.WithCompleteFocus();
         var before = Razer.Commands(ManualExposure);
         Razer = next;
-        Send(next.Commands(ManualExposure).Where(cmd => !before.Any(b => b.SequenceEqual(cmd))).ToList());
+        // Send works out by itself which stream settings changed.
+        Send(next.Commands(ManualExposure)
+            .Where(cmd => RazerCommand.StreamSettingOf(cmd) is not null || !before.Any(b => b.SequenceEqual(cmd))).ToList());
     }
 
     /// <summary>Remembers the current zoom, pan and tilt in preset slot 0...4.</summary>
@@ -270,6 +296,7 @@ public sealed class CameraController
             ExposureCompensation = 0,
             FaceFocus = false,
             StylizedLighting = false,
+            Hdr = RazerCommand.HdrMode.Off,
         };
         Apply(Ranges.ToDictionary(kv => kv.Key, kv => kv.Value.Default), neutral);
     }
@@ -300,7 +327,7 @@ public sealed class CameraController
         if (_camera is null) return;
         var failed = _camera.Apply(target, Ranges, _controls);
         Values = _camera.Snapshot(_controls);
-        Razer = razer with { };
+        Razer = razer.WithCompleteFocus();
         Send(Razer.Commands(ManualExposure));
         if (failed.Count > 0)
             LastError = "Could not apply: " + string.Join(", ", failed.Keys.Select(id => _controls.FirstOrDefault(c => c.Id == id)?.Name ?? id));
@@ -322,12 +349,41 @@ public sealed class CameraController
     private void Send(List<byte[]> commands)
     {
         if (_camera is null || !_camera.Device.RazerCommands) return;
+        Write(commands.Where(c => RazerCommand.StreamSettingOf(c) is null));
+
+        // A setting's commands (e.g. HDR on + room) are always sent together.
+        var changed = commands.Where(c => RazerCommand.StreamSettingOf(c) is not null)
+            .GroupBy(c => RazerCommand.StreamSettingOf(c)!.Value, (key, list) => (Key: key, Commands: list.ToList()))
+            .Where(g => !(_sentStream.TryGetValue(g.Key, out var sent) && SameCommands(sent, g.Commands)))
+            .ToList();
+        if (changed.Count == 0 || _camera is null) return;
+        var stopped = WithStreamStopped(() =>
+        {
+            foreach (var (key, list) in changed)
+                if (Write(list)) _sentStream[key] = list;
+        });
+        if (!stopped) LastError = "Could not pause the video, so the setting was not sent. Try again.";
+    }
+
+    /// <summary>Sends commands in order. Returns false if any failed; stops when the camera is gone.</summary>
+    private bool Write(IEnumerable<byte[]> commands)
+    {
+        var ok = true;
         foreach (var cmd in commands)
         {
+            if (_camera is null) return false;
             try { _camera.Send(cmd); }
-            catch (CameraException e) { Report(e, "Could not apply a Razer setting"); }
+            catch (CameraException e)
+            {
+                ok = false;
+                Report(e, "Could not apply a Razer setting");
+            }
         }
+        return ok;
     }
+
+    private static bool SameCommands(List<byte[]> a, List<byte[]> b) =>
+        a.Count == b.Count && a.Zip(b).All(p => p.First.SequenceEqual(p.Second));
 
     private void ReloadLists()
     {

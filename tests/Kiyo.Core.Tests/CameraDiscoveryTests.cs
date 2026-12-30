@@ -14,8 +14,11 @@ public class CameraDiscoveryTests
         Assert.Equal(KiyoDevice.V2X, Camera(0x0E0C).Device);
         Assert.Equal(UsbCamera.Kind.Supported, Camera(0x0E08).Status);
         Assert.Equal(KiyoDevice.KiyoPro, Camera(0x0E05).Device);
-        Assert.Equal(UsbCamera.Kind.UnsupportedRazer, Camera(0x0E03).Status);
-        Assert.Null(Camera(0x0E03).Device);
+        Assert.Equal(KiyoDevice.Kiyo, Camera(0x0E03).Device);
+        Assert.Equal(KiyoDevice.KiyoX, Camera(0x0E06).Device);
+        Assert.Equal(KiyoDevice.V2, Camera(0x0E0B).Device);
+        Assert.Equal(UsbCamera.Kind.UnsupportedRazer, Camera(0x0EFF).Status);
+        Assert.Null(Camera(0x0EFF).Device);
         Assert.Equal(UsbCamera.Kind.Other, Camera(0x085C, vendor: 0x046D).Status);
     }
 
@@ -34,7 +37,7 @@ public class CameraDiscoveryTests
     [Fact]
     public void ChoosesThePreferredSupportedCamera()
     {
-        var cams = new[] { Camera(0x0E03, port: "1"), Camera(0x0E08, port: "2"), Camera(0x0E0C, port: "3") };
+        var cams = new[] { Camera(0x0EFF, port: "1"), Camera(0x0E08, port: "2"), Camera(0x0E0C, port: "3") };
         Assert.Equal(cams[2], CameraDiscovery.Choose(cams, cams[2].Id));
         // Unplugged or unsupported preference: the first supported camera.
         Assert.Equal(cams[1], CameraDiscovery.Choose(cams, "gone"));
@@ -45,7 +48,7 @@ public class CameraDiscoveryTests
     [Fact]
     public void ChoosesNothingWithoutASupportedCamera()
     {
-        Assert.Null(CameraDiscovery.Choose([Camera(0x0E03)], Camera(0x0E03).Id));
+        Assert.Null(CameraDiscovery.Choose([Camera(0x0EFF)], Camera(0x0EFF).Id));
         Assert.Null(CameraDiscovery.Choose([], null));
     }
 
@@ -63,10 +66,10 @@ public class CameraDiscoveryTests
     [Fact]
     public void SupportRequestNamesTheCamera()
     {
-        var url = new Uri(CameraDiscovery.SupportRequestUrl(Camera(0x0E03, name: "Razer Kiyo"), 2));
+        var url = new Uri(CameraDiscovery.SupportRequestUrl(Camera(0x0EFF, name: "Razer Webcam"), 2));
         var query = Uri.UnescapeDataString(url.Query);
         Assert.Equal("github.com", url.Host);
-        Assert.Contains("title=Support Razer Kiyo (1532:0E03)", query);
+        Assert.Contains("title=Support Razer Webcam (1532:0EFF)", query);
         Assert.Contains("kiyoctl probe 2", query);
     }
 }
@@ -86,6 +89,9 @@ public class DeviceTests
         Assert.True(KiyoDevice.ProUltra.SupportsFourK);
         Assert.False(KiyoDevice.KiyoPro.SupportsFourK);
         Assert.False(KiyoDevice.V2X.SupportsFourK);
+        Assert.False(KiyoDevice.Kiyo.SupportsFourK);
+        Assert.False(KiyoDevice.KiyoX.SupportsFourK);
+        Assert.True(KiyoDevice.V2.SupportsFourK);
     }
 
     [Fact]

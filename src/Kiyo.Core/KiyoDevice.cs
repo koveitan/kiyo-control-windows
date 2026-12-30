@@ -23,6 +23,10 @@ public sealed record KiyoDevice(
     public static readonly KiyoDevice V2Pro = new(
         "Kiyo V2 Pro", 0x1532, 0x0E0A, RazerCommands: false, FirmwareUpdater: null);
 
+    /// <summary>Kiyo V2, USB 1532:0E0B. Its extension units are undocumented for this model: standard controls only.</summary>
+    public static readonly KiyoDevice V2 = new(
+        "Kiyo V2", 0x1532, 0x0E0B, RazerCommands: false, FirmwareUpdater: null);
+
     /// <summary>Kiyo V2 X, USB 1532:0E0C. A 1080p USB 2 camera; its extension units are undocumented: standard controls only.</summary>
     public static readonly KiyoDevice V2X = new(
         "Kiyo V2 X", 0x1532, 0x0E0C, RazerCommands: false, FirmwareUpdater: null, SupportsFourK: false);
@@ -34,7 +38,18 @@ public sealed record KiyoDevice(
     public static readonly KiyoDevice KiyoPro = new(
         "Kiyo Pro", 0x1532, 0x0E05, RazerCommands: false, FirmwareUpdater: null, SupportsFourK: false);
 
-    public static readonly IReadOnlyList<KiyoDevice> All = [ProUltra, V2Pro, V2X, KiyoPro];
+    /// <summary>
+    /// Kiyo (the original 1080p model with a ring light), USB 1532:0E03. Standard controls only: its extension
+    /// units are undocumented, so the ring light can't be controlled either.
+    /// </summary>
+    public static readonly KiyoDevice Kiyo = new(
+        "Kiyo", 0x1532, 0x0E03, RazerCommands: false, FirmwareUpdater: null, SupportsFourK: false);
+
+    /// <summary>Kiyo X, USB 1532:0E06. A 1080p USB 2 camera with undocumented extension units: standard controls only.</summary>
+    public static readonly KiyoDevice KiyoX = new(
+        "Kiyo X", 0x1532, 0x0E06, RazerCommands: false, FirmwareUpdater: null, SupportsFourK: false);
+
+    public static readonly IReadOnlyList<KiyoDevice> All = [ProUltra, V2Pro, V2, V2X, KiyoPro, Kiyo, KiyoX];
 
     /// <summary>Razer's USB vendor id. A Razer camera that is not in <see cref="All"/> is one the app does not support yet.</summary>
     public const ushort RazerVendorId = 0x1532;

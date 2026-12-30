@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Kiyo.Core.Tests/Kiyo.Core.Tests.csproj" />
+    <Project Path="tests/Kiyo.Windows.Tests/Kiyo.Windows.Tests.csproj" />
   </Folder>
 </Solution>

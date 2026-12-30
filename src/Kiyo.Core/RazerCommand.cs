@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Kiyo.Core;
 
 /// <summary>
@@ -16,6 +18,27 @@ public static class RazerCommand
     public const int Length = 8;
 
     public enum Metering { Average = 0, Center = 1, Face = 5 }
+
+    /// <summary>HDR, tuned for a dark or a bright room. Stored by name, like in the Mac app's profiles.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<HdrMode>))]
+    public enum HdrMode
+    {
+        [JsonStringEnumMemberName("off")] Off,
+        [JsonStringEnumMemberName("dark")] Dark,
+        [JsonStringEnumMemberName("bright")] Bright,
+    }
+
+    /// <summary>How strongly the camera compresses MJPEG video: automatic (favouring speed or quality) or a fixed level.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<MjpegMode>))]
+    public enum MjpegMode
+    {
+        [JsonStringEnumMemberName("performance")] Performance,
+        [JsonStringEnumMemberName("quality")] Quality,
+        [JsonStringEnumMemberName("manual")] Manual,
+    }
+
+    public const int MjpegLevelMin = 10;
+    public const int MjpegLevelMax = 90;
 
     public static readonly IReadOnlyList<int> IsoSteps = [100, 200, 400, 800, 1600, 3200, 6400];
 
@@ -47,8 +70,52 @@ public static class RazerCommand
 
     public static byte[] Tracking(bool responsive) => Cmd(0xFF, 0x06, (byte)(responsive ? 0 : 1));
 
-    /// <summary>Lens distortion compensation. Takes effect when the video stream restarts.</summary>
+    /// <summary>Lens distortion compensation. See <see cref="StreamSetting"/>.</summary>
     public static byte[] LensCorrection(bool on) => Cmd(0xFF, 0x01, B(on), 0x03);
+
+    /// <summary>HDR on/off, followed by the room when on. See <see cref="StreamSetting"/>.</summary>
+    public static IReadOnlyList<byte[]> Hdr(HdrMode mode) => mode == HdrMode.Off
+        ? [Cmd(0xFF, 0x02, 0)]
+        : [Cmd(0xFF, 0x02, 1), Cmd(0xFF, 0x07, B(mode == HdrMode.Bright))];
+
+    /// <summary>See <see cref="StreamSetting"/>.</summary>
+    public static byte[] Mjpeg(MjpegMode mode) => mode switch
+    {
+        MjpegMode.Performance => Cmd(0xC0, 0x0E, 0x09, 1, 0, 0, 5),
+        MjpegMode.Quality => Cmd(0xC0, 0x0E, 0x09, 1, 0, 0, 7),
+        _ => Cmd(0xC0, 0x0E, 0x09, 0),
+    };
+
+    /// <summary>Level for <see cref="MjpegMode.Manual"/>, 10 (small) to 90 (sharp).</summary>
+    public static byte[] MjpegLevel(int level) =>
+        Cmd(0xC0, 0x0E, 0x0B, (byte)Math.Clamp(level, MjpegLevelMin, MjpegLevelMax));
+
+    /// <summary>
+    /// Settings the camera only picks up when a stream starts. The Mac project measured this with HDR: the camera
+    /// ignores the command when sent while it streams, even after a restart. So: stop the stream, send, start again.
+    /// </summary>
+    public enum StreamSetting { LensCorrection, Hdr, Mjpeg }
+
+    /// <summary>The stream setting a command belongs to, or null if it takes effect immediately.</summary>
+    public static StreamSetting? StreamSettingOf(byte[] command)
+    {
+        bool Starts(params ReadOnlySpan<byte> prefix) => command.AsSpan().StartsWith(prefix);
+        if (Starts(0xFF, 0x01)) return StreamSetting.LensCorrection;
+        if (Starts(0xFF, 0x02) || Starts(0xFF, 0x07)) return StreamSetting.Hdr;
+        if (Starts(0xC0, 0x0E, 0x09) || Starts(0xC0, 0x0E, 0x0B)) return StreamSetting.Mjpeg;
+        return null;
+    }
+
+    /// <summary>Asks for the firmware version. Changes nothing.</summary>
+    public static byte[] ReadFirmware() => Cmd(0xC0, 0x03, 0x01);
+
+    /// <summary>Firmware version in Razer's own numbering, e.g. "1.0.6.1", from the reply to <see cref="ReadFirmware"/>.</summary>
+    public static string? FirmwareVersion(byte[] reply)
+    {
+        if (reply.Length != Length) return null;
+        var parts = reply[2..6];
+        return parts.Any(b => b != 0) ? string.Join('.', parts) : null;
+    }
 
     /// <summary>Stores the current settings in the camera's memory, exactly as Synapse's Save does.</summary>
     public static readonly IReadOnlyList<byte[]> SaveToCamera =

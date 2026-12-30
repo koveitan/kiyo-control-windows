@@ -14,7 +14,10 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Unit tests
-        run: dotnet test tests/Kiyo.Core.Tests -c Release
+        run: |
+          dotnet test tests/Kiyo.Core.Tests -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/Kiyo.Windows.Tests -c Release
       - name: Build app and CLI
         run: |
           dotnet build src/KiyoControl -c Release

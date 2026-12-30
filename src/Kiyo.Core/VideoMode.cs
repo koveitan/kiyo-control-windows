@@ -6,12 +6,21 @@ namespace Kiyo.Core;
 /// </summary>
 public readonly record struct VideoMode(int Width, int Height, int Fps)
 {
-    public string Label => (Height >= 2160 ? "4K" : $"{Height}p") + $" {Fps}FPS";
+    public string SizeLabel => Height >= 2160 ? "4K" : $"{Height}p";
+    public string Label => $"{SizeLabel} {Fps}FPS";
 
-    /// <summary>Each size and rate once, largest size first, then fastest.</summary>
+    /// <summary>Slower rates only clutter the menu: nobody wants a choppy preview.</summary>
+    public const int MinimumFps = 24;
+
+    /// <summary>
+    /// Each size and rate once, largest size first, then fastest. Leaves out rates below <see cref="MinimumFps"/>,
+    /// unless a size has nothing faster; then its fastest one stays.
+    /// </summary>
     public static List<VideoMode> Options(IEnumerable<(int Width, int Height, double Fps)> formats) =>
         formats.Select(f => new VideoMode(f.Width, f.Height, (int)Math.Round(f.Fps)))
             .Distinct()
+            .GroupBy(m => (m.Width, m.Height))
+            .SelectMany(size => size.Where(m => m.Fps >= Math.Min(MinimumFps, size.Max(x => x.Fps))))
             .OrderByDescending(m => m.Width * m.Height).ThenByDescending(m => m.Fps)
             .ToList();
 

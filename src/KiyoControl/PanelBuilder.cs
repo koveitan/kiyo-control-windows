@@ -67,6 +67,8 @@ public sealed class PanelBuilder(AppModel model, Dictionary<string, bool> collap
             RazerOptions("Mode", [(false, "Standard"), (true, "Face")], r => r.FaceFocus, (r, v) => r.FaceFocus = (bool)v),
             RazerOptions("Tracking", [(false, "Passive"), (true, "Responsive")], r => r.ResponsiveTracking, (r, v) => r.ResponsiveTracking = (bool)v),
             RazerOptions("Lighting", [(false, "Standard"), (true, "Stylized")], r => r.StylizedLighting, (r, v) => r.StylizedLighting = (bool)v),
+            Visible(() => C.SupportsRazer && C.Razer.FaceFocus is null,
+                Caption("The camera sets Mode and Lighting together: choosing one sets the other to Standard.")),
         ]);
         // Without Razer commands, manual exposure is the standard shutter and gain: reset those too.
         yield return Section("Auto Exposure", toggle: K.AutoExposure,
@@ -95,9 +97,16 @@ public sealed class PanelBuilder(AppModel model, Dictionary<string, bool> collap
             [
                 RazerOptions("3D (between frames)", [(false, "Off"), (true, "On")], r => r.NoiseReduction3D, (r, v) => r.NoiseReduction3D = (bool)v),
                 RazerOptions("2D (within a frame)", [(false, "Off"), (true, "On")], r => r.NoiseReduction2D, (r, v) => r.NoiseReduction2D = (bool)v),
+                Caption("Moving grain in the picture? Turn on 3D."),
+            ]);
+            yield return Section("HDR", content:
+            [
+                RazerOptions(null, [(RazerCommand.HdrMode.Off, "Off"), (RazerCommand.HdrMode.Dark, "Dark room"), (RazerCommand.HdrMode.Bright, "Bright room")],
+                    r => r.Hdr, (r, v) => r.Hdr = (RazerCommand.HdrMode)v),
+                Caption("Limits 1080p at 60 fps to 30 fps."),
             ]);
         }
-        yield return Section("HDR", content:
+        yield return Section(C.SupportsRazer ? "Backlight Compensation" : "HDR", content:
         [
             Options(null, [(0, "Off"), (1, "On")], () => C.Value(K.Backlight), v => C.Set(K.Backlight, (int)v), hidden: () => !C.Has(K.Backlight)),
             Caption("Brightens shadows without blowing out highlights, using the camera's backlight compensation."),
@@ -107,8 +116,25 @@ public sealed class PanelBuilder(AppModel model, Dictionary<string, bool> collap
             yield return Section("Lens Distortion Compensation", content:
             [
                 RazerOptions(null, [(false, "Off (82°)"), (true, "On (72°)")], r => r.LensCorrection, (r, v) => r.LensCorrection = (bool)v),
-                Caption("Straightens lines at the edges. Takes effect after SAVE and replugging the camera."),
+                Caption("Straightens lines at the edges."),
             ]);
+            yield return Section("MJPEG Quality", content:
+            [
+                RazerOptions(null, [(RazerCommand.MjpegMode.Performance, "Performance"), (RazerCommand.MjpegMode.Quality, "Quality"), (RazerCommand.MjpegMode.Manual, "Manual")],
+                    r => r.Mjpeg, (r, v) =>
+                    {
+                        r.Mjpeg = (RazerCommand.MjpegMode)v;
+                        if (r.Mjpeg == RazerCommand.MjpegMode.Manual) r.MjpegLevel ??= RazerSettings.DefaultMjpegLevel;
+                    }),
+                Visible(() => C.Razer.Mjpeg == RazerCommand.MjpegMode.Manual, MjpegLevel()),
+                Caption("Higher quality is sharper but uses more USB bandwidth."),
+            ]);
+            yield return new TextBlock
+            {
+                Text = "HDR, lens distortion and MJPEG quality briefly restart the preview. Close other apps that use the camera before changing them.",
+                Style = Res<Style>("Caption"),
+                Margin = new Thickness(0, 14, 0, 0),
+            };
         }
     }
 
@@ -309,6 +335,45 @@ public sealed class PanelBuilder(AppModel model, Dictionary<string, bool> collap
             () => Index(),
             i => C.SetRazer(r => r.ShutterMicroseconds = 1_000_000 / divs[Math.Clamp(i, 0, divs.Length - 1)]),
             "FAST", "SLOW");
+    }
+
+    /// <summary>Manual MJPEG level. Sent when the mouse is released, because every change restarts the video.</summary>
+    private UIElement MjpegLevel()
+    {
+        var text = new TextBlock { Foreground = Res<Brush>("SecondaryTextBrush"), Margin = new Thickness(8, 0, 0, 0) };
+        var slider = new Slider
+        {
+            Style = Res<Style>("KiyoSlider"), Margin = new Thickness(0, 4, 0, 0), IsSnapToTickEnabled = true,
+            Minimum = RazerCommand.MjpegLevelMin, Maximum = RazerCommand.MjpegLevelMax, TickFrequency = 5,
+        };
+        int? dragged = null;
+        void Send()
+        {
+            if (dragged is not int level) return;
+            dragged = null;
+            if (level != C.Razer.MjpegLevel) Act(c => c.SetRazer(r => r.MjpegLevel = level));
+        }
+        slider.ValueChanged += (_, e) =>
+        {
+            text.Text = $"{e.NewValue:0}";
+            if (_updating) return;
+            dragged = (int)Math.Round(e.NewValue);
+            if (System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Released) Send();
+        };
+        slider.LostMouseCapture += (_, _) => Send();
+        slider.PreviewMouseLeftButtonUp += (_, _) => Send();
+        slider.MouseLeave += (_, _) =>
+        {
+            if (System.Windows.Input.Mouse.Captured is null) Send();
+        };
+        _updaters.Add(() =>
+        {
+            if (dragged is null) slider.Value = C.Razer.MjpegLevel ?? RazerSettings.DefaultMjpegLevel;
+        });
+        return new StackPanel
+        {
+            Children = { new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = "Level" }, text } }, slider, Ends("SMALL", "SHARP") },
+        };
     }
 
     /// <summary>Row of bordered option buttons; the selected one is outlined green.</summary>

@@ -13,6 +13,9 @@ internal sealed class FakeBackend(KiyoDevice? device = null, string id = "fake-c
     public Dictionary<string, ControlRange> Ranges = [];
     public HashSet<string> Failing = [];
     public bool Unplugged;
+    /// <summary>The camera goes away at the next Razer command.</summary>
+    public bool RazerUnplugged;
+    public byte[] Reply = new byte[8];
     public List<string> SetLog = [];
     public List<byte[]> RazerWrites = [];
 
@@ -41,9 +44,9 @@ internal sealed class FakeBackend(KiyoDevice? device = null, string id = "fake-c
 
     public byte[] RazerExchange(byte[] command)
     {
-        if (Unplugged) throw new CameraException("unplugged", isDisconnected: true);
+        if (Unplugged || RazerUnplugged) throw new CameraException("unplugged", isDisconnected: true);
         RazerWrites.Add(command);
-        return new byte[8];
+        return Reply;
     }
 
     public void Dispose() { }

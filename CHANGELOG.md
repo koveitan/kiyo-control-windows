@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 — 2026-12-30
+
+Based on [Kiyo Control 0.9.0 for macOS](https://github.com/f0ns/kiyo-control/releases/tag/v0.9.0).
+
+- Kiyo Pro Ultra: real HDR, with a dark and a bright room mode. The old HDR switch is now called Backlight
+  Compensation, which is what it sets. 1080p at 60 fps drops to 30 fps with HDR on.
+- Kiyo Pro Ultra: MJPEG quality (Performance, Quality or a manual level).
+- Lens distortion compensation takes effect right away; no more SAVE and replug. Like HDR and MJPEG quality, it
+  restarts the preview, and other apps using the camera must be closed first.
+- Talk to the camera with your AI assistant: a local MCP server lets Claude, Cursor and other MCP apps read and change
+  settings, take photos and save profiles. Off by default; ⋯ › Connect AI Assistant….
+- Kiyo (1532:0E03), Kiyo V2 (1532:0E0B) and Kiyo X (1532:0E06) support for the standard settings; Razer-only settings
+  are hidden.
+- The firmware version uses Razer's own numbering (e.g. 1.0.6.1), so it can be compared with Razer's updater.
+- Choosing an autofocus mode or lighting now shows that the other one is set too: the camera takes both at once.
+- The preview's resolution menu is grouped by size and leaves out choppy frame rates below 24 fps.
+- The USB 2 hint appears as soon as you hover it.
+- Fixed: unplugging the camera while several settings were being applied could crash the app.
+
 ## 0.2.0 — 2026-11-26
 
 Based on [Kiyo Control 0.6.0 for macOS](https://github.com/f0ns/kiyo-control/releases/tag/v0.6.0).

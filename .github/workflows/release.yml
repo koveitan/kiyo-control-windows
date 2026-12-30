@@ -29,7 +29,10 @@ jobs:
           $notes | Out-File release-notes.md -Encoding utf8
 
       - name: Unit tests
-        run: dotnet test tests/Kiyo.Core.Tests -c Release
+        run: |
+          dotnet test tests/Kiyo.Core.Tests -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/Kiyo.Windows.Tests -c Release
 
       - name: Publish app and CLI
         run: |

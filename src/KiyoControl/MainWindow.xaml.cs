@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using Kiyo.Core;
 using K = Kiyo.Core.KiyoControls;
@@ -19,9 +20,15 @@ public partial class MainWindow : Window
     private bool _updating;
     private bool _wasConnected;
     private string? _previewCamera;
+    private List<VideoMode> _shownModes = [];
 
     /// <summary>Set by the app when quitting, so closing really closes instead of hiding to the tray.</summary>
     public bool AllowClose { get; set; }
+
+    /// <summary>Set by the app once it exists.</summary>
+    public AssistantControl? Assistant { get; set; }
+
+    public Task<Photo> TakePhotoAsync() => _preview.TakePhotoAsync();
 
     private CameraController C => _model.Controller;
 
@@ -31,6 +38,7 @@ public partial class MainWindow : Window
         _model = model;
         _preview = new PreviewController(PreviewImage, model.Settings);
         _preview.StateChanged += UpdatePreviewBar;
+        model.Controller.WithStreamStopped = _preview.WhileStopped;
         _model.Changed += Refresh;
         IsVisibleChanged += OnVisibilityChanged;
         Refresh();
@@ -161,8 +169,15 @@ public partial class MainWindow : Window
                 : _preview.Status;
             if (!_model.Settings.PreviewEnabled || !C.Connected) PreviewImage.Source = null;
 
-            ModeBox.ItemsSource = _preview.Modes.Select(m => m.Label).ToList();
-            ModeBox.SelectedIndex = _preview.Mode is VideoMode mode ? _preview.Modes.IndexOf(mode) : -1;
+            // A new list only when the modes changed, so an open menu stays as it is.
+            if (!_preview.Modes.SequenceEqual(_shownModes))
+            {
+                _shownModes = _preview.Modes;
+                var view = new ListCollectionView(_shownModes);
+                view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(VideoMode.SizeLabel)));
+                ModeBox.ItemsSource = view;
+            }
+            ModeBox.SelectedItem = _preview.Mode is VideoMode mode && _shownModes.Contains(mode) ? mode : null;
             ModeBox.IsEnabled = _preview.Running && !_preview.Shared && _preview.Modes.Count > 1;
             ModeBox.Visibility = _preview.Modes.Count > 0 ? Visibility.Visible : Visibility.Hidden;
             // Only for cameras that can stream 4K: a 1080p camera loses nothing over USB 2.
@@ -235,7 +250,12 @@ public partial class MainWindow : Window
             }
         }
 
-        if (C.Device.FirmwareUpdater is string updater)
+        menu.Items.Add(new Separator());
+        var assistant = new MenuItem { Header = "Connect AI Assistant…" };
+        assistant.Click += (_, _) => { if (Assistant is not null) AssistantDialog.Show(this, Assistant); };
+        menu.Items.Add(assistant);
+
+        if (C.Connected && C.Device.FirmwareUpdater is string updater)
         {
             menu.Items.Add(new Separator());
             menu.Items.Add(new MenuItem { Header = $"Firmware {C.FirmwareVersion ?? "unknown"}", IsEnabled = false });
@@ -304,8 +324,7 @@ public partial class MainWindow : Window
 
     private async void OnModeSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (_updating || ModeBox.SelectedIndex < 0 || ModeBox.SelectedIndex >= _preview.Modes.Count) return;
-        var mode = _preview.Modes[ModeBox.SelectedIndex];
+        if (_updating || ModeBox.SelectedItem is not VideoMode mode) return;
         if (mode != _preview.Mode) await _preview.SelectAsync(mode);
     }
 

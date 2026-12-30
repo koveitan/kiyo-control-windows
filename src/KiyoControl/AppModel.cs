@@ -63,6 +63,7 @@ public sealed class AppModel
         var found = WindowsCameraBackend.ListCameras();
         var camerasChanged = !found.SequenceEqual(Cameras);
         Cameras = found;
+        if (Controller.Connected && !was) Controller.ReadFirmware();
         if (Controller.Connected != was || camerasChanged) Changed?.Invoke();
     }
 
@@ -72,7 +73,11 @@ public sealed class AppModel
         if (camera.Device is null || CameraDiscovery.SameDevice(camera.Id, Controller.CameraId)) return;
         Settings.PreferredCamera = camera.Id;
         Settings.Save();
-        Perform(c => c.Reconnect());
+        Perform(c =>
+        {
+            c.Reconnect();
+            c.ReadFirmware();
+        });
         Poll();
     }
 
@@ -116,6 +121,8 @@ public sealed class AppSettings
     public bool TrayHintShown { get; set; }
     /// <summary>Device path of the camera the user picked last; null means the first supported one.</summary>
     public string? PreferredCamera { get; set; }
+    /// <summary>Whether AI assistants may control the camera. kiyoctl reads it too, so keep the name.</summary>
+    public bool AllowAssistant { get; set; }
 
     private static string FilePath => Path.Combine(ProfileStore.DefaultRoot, "app-settings.json");
 

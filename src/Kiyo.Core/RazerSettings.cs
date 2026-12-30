@@ -20,6 +20,20 @@ public sealed record RazerSettings
     public bool? LensCorrection { get; set; }
     public int? Iso { get; set; }
     public int? ShutterMicroseconds { get; set; }
+    public RazerCommand.HdrMode? Hdr { get; set; }
+    public RazerCommand.MjpegMode? Mjpeg { get; set; }
+    /// <summary>10...90, used when <see cref="Mjpeg"/> is manual.</summary>
+    public int? MjpegLevel { get; set; }
+    /// <summary>Used when MJPEG is switched to manual before a level was chosen.</summary>
+    public const int DefaultMjpegLevel = 50;
+
+    /// <summary>
+    /// Autofocus mode and lighting are one command, so setting one always sets the other too. Once either is known,
+    /// the other becomes Standard, so the app shows what the camera was really sent.
+    /// </summary>
+    public RazerSettings WithCompleteFocus() => FaceFocus is null && StylizedLighting is null
+        ? this with { }
+        : this with { FaceFocus = FaceFocus ?? false, StylizedLighting = StylizedLighting ?? false };
 
     /// <summary>Commands for every known setting. ISO and shutter only apply in manual exposure.</summary>
     public List<byte[]> Commands(bool manualExposure)
@@ -39,6 +53,12 @@ public sealed record RazerSettings
             o.Add(RazerCommand.Focus(FaceFocus ?? false, StylizedLighting ?? false));
         if (ResponsiveTracking is bool rt) o.Add(RazerCommand.Tracking(rt));
         if (LensCorrection is bool lc) o.Add(RazerCommand.LensCorrection(lc));
+        if (Hdr is RazerCommand.HdrMode hdr) o.AddRange(RazerCommand.Hdr(hdr));
+        if (Mjpeg is RazerCommand.MjpegMode mjpeg)
+        {
+            o.Add(RazerCommand.Mjpeg(mjpeg));
+            if (mjpeg == RazerCommand.MjpegMode.Manual && MjpegLevel is int level) o.Add(RazerCommand.MjpegLevel(level));
+        }
         if (manualExposure) o.AddRange(ExposureCommands);
         return o;
     }

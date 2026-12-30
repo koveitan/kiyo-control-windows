@@ -15,8 +15,10 @@ public sealed class ProfileStore
 
     public sealed record Backup(string Path, Profile Profile);
 
+    /// <summary>%APPDATA%\KiyoControl, or the folder in KIYO_CONTROL_DATA (to test without touching real profiles).</summary>
     public static string DefaultRoot =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KiyoControl");
+        Environment.GetEnvironmentVariable("KIYO_CONTROL_DATA") is { Length: > 0 } folder ? folder
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KiyoControl");
 
     public ProfileStore(string? root = null, int maxBackups = 20)
     {

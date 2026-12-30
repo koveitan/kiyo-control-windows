@@ -17,6 +17,7 @@ public partial class App : System.Windows.Application
     private AppModel? _model;
     private TrayIcon? _tray;
     private MainWindow? _window;
+    private AssistantControl? _assistant;
     private bool _quitting;
 
     public Updater Updater { get; } = new();
@@ -46,7 +47,9 @@ public partial class App : System.Windows.Application
         _model = new AppModel();
         _model.Start();
         _window = new MainWindow(_model);
-        _tray = new TrayIcon(_model, Updater, ShowWindow, Quit, RestartToUpdate);
+        _assistant = new AssistantControl(_model, _window.TakePhotoAsync);
+        _window.Assistant = _assistant;
+        _tray = new TrayIcon(_model, Updater, _assistant, ShowWindow, Quit, RestartToUpdate);
         Updater.UpdateReady += () =>
             _tray?.ShowHint("Update ready", "A new version of Kiyo Control has been downloaded. It installs when you quit, or choose Restart to Update in the tray menu.");
         Updater.Start();
@@ -89,6 +92,7 @@ public partial class App : System.Windows.Application
     private async Task ReleaseCameraAsync()
     {
         _quitting = true;
+        _assistant?.Dispose();
         if (_window is not null)
         {
             await _window.ShutdownPreviewAsync();

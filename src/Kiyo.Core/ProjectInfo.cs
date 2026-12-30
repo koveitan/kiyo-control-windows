@@ -12,8 +12,8 @@ public static class ProjectInfo
     /// The macOS version whose features this release matches. Update it (and the README line) when porting a new
     /// upstream release.
     /// </summary>
-    public const string UpstreamVersion = "0.6.0";
+    public const string UpstreamVersion = "0.9.0";
 
-    /// <summary>"based on macOS 0.6.0", for version labels.</summary>
+    /// <summary>"based on macOS 0.9.0", for version labels.</summary>
     public static string BasedOn => $"based on macOS {UpstreamVersion}";
 }

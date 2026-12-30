@@ -20,10 +20,13 @@ internal static class Program
           kiyoctl razer <setting> <value> e.g. kiyoctl razer mirror on
                   settings: mirror on|off, nr3d on|off, nr2d on|off, metering average|center|face,
                             ev <-30..30 tenths>, iso <100..6400>, shutter <microseconds>,
-                            focus standard|face, tracking passive|responsive, lens on|off
+                            focus standard|face, tracking passive|responsive, lens on|off,
+                            hdr off|dark|bright, mjpeg performance|quality|<10..90>
+                  (the camera ignores lens, hdr and mjpeg while any app, also Kiyo Control, shows its video)
           kiyoctl backup                  save the camera's current values as a backup
           kiyoctl restore <backup.json>   apply the values of a backup
           kiyoctl save-to-camera --yes    store the Razer settings in the camera's memory (like Synapse's Save)
+          kiyoctl mcp                     MCP server for AI assistants, through the Kiyo Control app
         """;
 
     [STAThread]
@@ -38,6 +41,7 @@ internal static class Program
         {
             return args[0] switch
             {
+                "mcp" => Mcp.Run(),
                 "cameras" => Cameras(),
                 "devices" => Devices(),
                 "info" => WithCamera(Info),
@@ -120,7 +124,8 @@ internal static class Program
         Console.WriteLine($"Model:     {cam.Device.Name} (USB {cam.Device.VendorId:X4}:{cam.Device.ProductId:X4})");
         Console.WriteLine($"Device:    {cam.Info.FriendlyName}");
         Console.WriteLine($"Instance:  {cam.Info.InstanceId}");
-        Console.WriteLine($"Firmware:  {cam.FirmwareVersion ?? "unknown"}");
+        var usb = cam.FirmwareVersion ?? "unknown";
+        Console.WriteLine(cam.RazerFirmware() is string razer ? $"Firmware:  {razer} (USB descriptor: {usb})" : $"Firmware:  {usb}");
         Console.WriteLine(cam.Device.RazerCommands
             ? $"Razer XU:  {(cam.RazerNode is int n ? $"node {n}" : "NOT FOUND")}"
             : "Razer XU:  not supported on this model");
@@ -182,22 +187,33 @@ internal static class Program
             _ => throw new CameraException($"Expected on or off, got '{value}'."),
         };
         int Num() => int.TryParse(value, out var n) ? n : throw new CameraException($"'{value}' is not a number.");
-        byte[] cmd = setting switch
+        // A name from the enum; Enum.TryParse alone would also take any number.
+        T Choice<T>() where T : struct, Enum =>
+            Enum.TryParse<T>(value, ignoreCase: true, out var v) && Enum.IsDefined(v) && !int.TryParse(value, out _) ? v
+                : throw new CameraException($"Expected {string.Join(", ", Enum.GetNames<T>()).ToLowerInvariant()}, got '{value}'.");
+        IReadOnlyList<byte[]> commands = setting switch
         {
-            "mirror" => RazerCommand.Mirror(On()),
-            "nr3d" => RazerCommand.NoiseReduction3D(On()),
-            "nr2d" => RazerCommand.NoiseReduction2D(On()),
-            "lens" => RazerCommand.LensCorrection(On()),
-            "metering" => RazerCommand.MeteringMode(Enum.Parse<RazerCommand.Metering>(value, ignoreCase: true)),
-            "ev" => RazerCommand.ExposureCompensation(Num()),
-            "iso" when RazerCommand.IsoSteps.Contains(Num()) => RazerCommand.Iso(Num()),
-            "shutter" => RazerCommand.Shutter(Num()),
-            "focus" => RazerCommand.Focus(face: value == "face", stylized: false),
-            "tracking" => RazerCommand.Tracking(responsive: value == "responsive"),
+            "mirror" => [RazerCommand.Mirror(On())],
+            "nr3d" => [RazerCommand.NoiseReduction3D(On())],
+            "nr2d" => [RazerCommand.NoiseReduction2D(On())],
+            "lens" => [RazerCommand.LensCorrection(On())],
+            "metering" => [RazerCommand.MeteringMode(Choice<RazerCommand.Metering>())],
+            "ev" => [RazerCommand.ExposureCompensation(Num())],
+            "iso" when RazerCommand.IsoSteps.Contains(Num()) => [RazerCommand.Iso(Num())],
+            "shutter" => [RazerCommand.Shutter(Num())],
+            "focus" => [RazerCommand.Focus(face: value == "face", stylized: false)],
+            "tracking" => [RazerCommand.Tracking(responsive: value == "responsive")],
+            "hdr" => RazerCommand.Hdr(Choice<RazerCommand.HdrMode>()),
+            "mjpeg" when int.TryParse(value, out var level) =>
+                [RazerCommand.Mjpeg(RazerCommand.MjpegMode.Manual), RazerCommand.MjpegLevel(level)],
+            "mjpeg" => [RazerCommand.Mjpeg(Choice<RazerCommand.MjpegMode>())],
             _ => throw new CameraException($"Unknown Razer setting '{setting}' or value '{value}'. See 'kiyoctl help'."),
         };
-        var reply = cam.Send(cmd);
-        Console.WriteLine($"sent {RazerCommand.Hex(cmd)}, reply {(reply.Length > 0 ? RazerCommand.Hex(reply) : "none")}");
+        foreach (var cmd in commands)
+        {
+            var reply = cam.Send(cmd);
+            Console.WriteLine($"sent {RazerCommand.Hex(cmd)}, reply {(reply.Length > 0 ? RazerCommand.Hex(reply) : "none")}");
+        }
         return 0;
     }
 

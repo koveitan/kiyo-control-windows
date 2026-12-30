@@ -88,11 +88,22 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="Usb2Warning" Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,14,0"
                            Foreground="{StaticResource SecondaryTextBrush}"
-                           ToolTip="The camera offers no 4K, which usually means a USB 2 connection (e.g. through a keyboard or monitor hub). Plug it into a USB 3 port for 4K.">
+                           ToolTipService.InitialShowDelay="0"
+                           ToolTip="4K requires USB 3. The camera offers no 4K, which usually means a USB 2 connection (e.g. through a hub, monitor, keyboard or USB 2 cable). Plug it into a USB 3 port with a USB 3 cable for 4K.">
                     <Run FontFamily="{StaticResource IconFont}" Foreground="#F5C518" Text="&#xE7BA;" /> USB 2?
                 </TextBlock>
-                <ComboBox x:Name="ModeBox" Width="140" Margin="0,0,16,0" SelectionChanged="OnModeSelected"
-                          ToolTip="Resolution and frame rate of this preview. Zoom, Teams, OBS and other apps choose their own when they turn the camera on." />
+                <ComboBox x:Name="ModeBox" Width="140" Margin="0,0,16,0" SelectionChanged="OnModeSelected" DisplayMemberPath="Label"
+                          ToolTip="Resolution and frame rate of this preview. Zoom, Teams, OBS and other apps choose their own when they turn the camera on.">
+                    <ComboBox.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Name}" FontSize="11" Margin="10,8,0,2" Foreground="{StaticResource SecondaryTextBrush}" />
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ComboBox.GroupStyle>
+                </ComboBox>
                 <TextBlock Text="PREVIEW" VerticalAlignment="Center" Margin="0,0,10,0" />
                 <ToggleButton x:Name="PreviewSwitch" Style="{StaticResource Switch}" Click="OnPreviewToggled" />
             </StackPanel>
