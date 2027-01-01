@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — 2026-12-30
+## 0.3.0 — 2027-01-01
 
 Based on [Kiyo Control 0.9.0 for macOS](https://github.com/f0ns/kiyo-control/releases/tag/v0.9.0).
 
